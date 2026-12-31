@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ENSO 骨架实时监测系统</title>
+<style>
+  :root {
+    --bg: #0b1626; --panel: #12233c; --panel2: #0e1c30; --ink: #e8eef7;
+    --muted: #8fa3bd; --line: #24405f; --accent: #4fc3f7;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--ink);
+         font: 14px/1.55 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+           padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--panel2); }
+  header h1 { font-size: 19px; letter-spacing: .5px; }
+  header .sub { color: var(--muted); font-size: 12px; }
+  .spacer { flex: 1; }
+  button { background: var(--accent); border: 0; color: #06283c; font-weight: 600;
+           padding: 7px 14px; border-radius: 6px; cursor: pointer; }
+  button:hover { filter: brightness(1.1); }
+  main { padding: 16px 20px; display: grid; gap: 16px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card .k { color: var(--muted); font-size: 12px; }
+  .card .v { font-size: 22px; font-weight: 700; margin-top: 2px; }
+  .card .d { font-size: 12px; margin-top: 2px; color: var(--muted); }
+  .phase-elnino { color: #ff7043; } .phase-lanina { color: #4fc3f7; } .phase-neutral { color: #aed581; }
+  .grid2 { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; }
+  @media (max-width: 1000px) { .grid2 { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .panel h2 { font-size: 14px; margin-bottom: 10px; color: var(--accent); letter-spacing: .4px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; }
+  .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 50%;
+            border: 2px solid; vertical-align: -2px; margin-right: 6px; }
+  .badge { display: inline-block; min-width: 34px; text-align: center; padding: 1px 6px;
+           border-radius: 5px; font-weight: 700; font-size: 11.5px; background: #1d3a5f; color: #cfe8ff; }
+  .lv-正常 { color: #9fb3c8; } .lv-注意 { color: #f59e0b; } .lv-警戒 { color: #ef4444; } .lv-严重 { color: #ff8a80; font-weight: 700; }
+  .spark-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+  .spark { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+  .spark .t { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
+  #tooltip { position: fixed; pointer-events: none; background: #06121f; border: 1px solid var(--accent);
+             border-radius: 8px; padding: 8px 10px; font-size: 12px; display: none; z-index: 99; max-width: 260px; }
+  #banner { display: none; background: #7f1d1d; color: #ffe4e6; padding: 8px 20px; font-size: 13px; }
+  #banner.info { background: #1d3a5f; color: #cfe8ff; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); font-size: 12px; margin-top: 8px; }
+  @keyframes pulse { 0% { opacity: .95; } 50% { opacity: .25; } 100% { opacity: .95; } }
+  .ring-pulse { animation: pulse 1.6s infinite; }
+</style>
+</head>
+<body>
+<div id="banner"></div>
+<header>
+  <div>
+    <h1>🌊 ENSO 骨架实时监测系统</h1>
+    <div class="sub" id="meta">加载中…</div>
+  </div>
+  <div class="spacer"></div>
+  <div class="sub" id="countdown"></div>
+  <button id="refresh">立即刷新</button>
+</header>
+<main>
+  <div class="cards" id="cards"></div>
+  <div class="grid2">
+    <div class="panel">
+      <h2>骨架节点地图（每点特定标记：编号徽章 + 纬带形状 + 距平填色 + 警戒环 + 强度半径）</h2>
+      <svg id="map" viewBox="0 0 860 400" width="100%"></svg>
+      <div class="legend">
+        <span>形状：● 赤道带 ／ ▲ 北离赤道带 ／ ▼ 南离赤道带</span>
+        <span>环色：灰=正常 黄=注意 红=警戒 深红=严重</span>
+        <span>填色：蓝=冷距平 红=暖距平</span>
+        <span>半径：|距平| 强度</span>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>节点标记明细表</h2>
+      <div style="overflow:auto; max-height:430px;">
+        <table id="ntable">
+          <thead><tr><th>标记</th><th>节点</th><th>位置</th><th>距平℃</th><th>3月趋势</th><th>位相</th><th>警戒</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  <div class="panel">
+    <h2>逐点 24 个月距平序列（骨架每个节点独立监控）</h2>
+    <div class="spark-grid" id="sparks"></div>
+  </div>
+</main>
+<div id="tooltip"></div>
+<script>window.EMBEDDED_SKELETON = {"generated_at": "2026-12-31T10:44:49.875872+00:00", "source": "NOAA CPC sstoi.indices（实时）", "latest": {"year": 2026, "month": 11}, "basin": {"oni34": 3.1, "nino34_anom": 3.2, "phase": "El Niño", "ongoing_event": {"type": "El Niño", "start": "2026-05", "peak": 3.25, "peak_date": "2026-10", "months": 7, "end": "ongoing"}, "dominant_period_years": 4.6}, "geometry": {"now": {"centroid_lonE": 219.1, "ns_span_deg": 20.0, "ep_cp_ratio": 1.48}, "prev_month": {"centroid_lonE": 218.6, "ns_span_deg": 20.0, "ep_cp_ratio": 1.42}}, "months": ["2024-12", "2025-01", "2025-02", "2025-03", "2025-04", "2025-05", "2025-06", "2025-07", "2025-08", "2025-09", "2025-10", "2025-11", "2025-12", "2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"], "nodes": [{"id": "S01", "name": "西太平洋暖池节点", "lonE": 130.0, "lat": 0.0, "band": "eq", "shape": "circle", "weights": {"Niño1+2": 0.0, "Niño3": 0.0, "Niño3.4": 0.15, "Niño4": 0.85}, "anom": 1.64, "trend3m": 0.47, "phase": "El Niño", "alert": "严重", "marker": {"color": "#ca6571", "ring": "#991b1b", "radius": 9.9}, "series": [-0.41, -0.64, -0.55, -0.29, -0.17, 0.0, 0.2, 0.03, -0.1, -0.3, -0.35, -0.54, -0.29, -0.12, 0.17, 0.29, 0.77, 0.97, 1.28, 1.21, 1.17, 1.23, 1.51, 1.64]}, {"id": "S02", "name": "日界线节点", "lonE": 180.0, "lat": 0.0, "band": "eq", "shape": "circle", "weights": {"Niño1+2": 0.0, "Niño3": 0.05, "Niño3.4": 0.55, "Niño4": 0.4}, "anom": 2.52, "trend3m": 0.61, "phase": "El Niño", "alert": "严重", "marker": {"color": "#b2182b", "ring": "#991b1b", "radius": 12.0}, "series": [-0.51, -0.65, -0.42, -0.06, -0.16, -0.03, 0.11, -0.01, -0.22, -0.37, -0.41, -0.61, -0.46, -0.34, -0.02, 0.16, 0.61, 0.97, 1.43, 1.66, 1.91, 2.12, 2.48, 2.52]}, {"id": "S03", "name": "赤道中太平洋节点", "lonE": 190.0, "lat": 0.0, "band": "eq", "shape": "circle", "weights": {"Niño1+2": 0.0, "Niño3": 0.1, "Niño3.4": 0.75, "Niño4": 0.15}, "anom": 3.05, "trend3m": 0.71, "phase": "El Niño", "alert": "严重", "marker": {"color": "#b2182b", "ring": "#991b1b", "radius": 12.0}, "series": [-0.56, -0.65, -0.34, 0.07, -0.15, -0.05, 0.06, -0.03, -0.28, -0.41, -0.44, -0.65, -0.56, -0.46, -0.12, 0.1, 0.53, 0.97, 1.52, 1.91, 2.34, 2.64, 3.03, 3.05]}, {"id": "S04", "name": "赤道中东太平洋节点", "lonE": 210.0, "lat": 0.0, "band": "eq", "shape": "circle", "weights": {"Niño1+2": 0.0, "Niño3": 0.45, "Niño3.4": 0.45, "Niño4": 0.1}, "anom": 3.56, "trend3m": 0.92, "phase": "El Niño", "alert": "严重", "marker": {"color": "#b2182b", "ring": "#991b1b", "radius": 12.0}, "series": [-0.47, -0.46, -0.17, 0.24, -0.1, -0.1, 0.04, -0.0, -0.26, -0.41, -0.41, -0.63, -0.61, -0.47, -0.07, 0.16, 0.54, 1.03, 1.61, 2.07, 2.64, 3.01, 3.45, 3.56]}, {"id": "S05", "name": "赤道东太平洋节点", "lonE": 240.0, "lat": 0.0, "band": "eq", "shape": "circle", "weights": {"Niño1+2": 0.15, "Niño3": 0.7, "Niño3.4": 0.15, "Niño4": 0.0}, "anom": 4.42, "trend3m": 1.24, "phase": "El Niño", "alert": "严重", "marker": {"color": "#b2182b", "ring": "#991b1b", "radius": 12.0}, "series": [-0.35, -0.26, 0.13, 0.54, 0.05, -0.11, 0.09, 0.09, -0.18, -0.38, -0.32, -0.57, -0.65, -0.47, 0.1, 0.37, 0.68, 1.21, 1.88, 2.47, 3.18, 3.68, 4.19, 4.42]}, {"id": "S06", "name": "赤道远东太平洋节点", "lonE": 270.0, "lat": 0.0, "band": "eq", "shape": "circle", "weights": {"Niño1+2": 0.75, "Niño3": 0.25, "Niño3.4": 0.0, "Niño4": 0.0}, "anom": 5.36, "trend3m": 1.52, "phase": "El Niño", "alert": "严重", "marker": {"color": "#b2182b", "ring": "#991b1b", "radius": 12.0}, "series": [-0.16, -0.2, 0.54, 0.99, 0.47, 0.07, 0.46, 0.36, 0.11, -0.24, -0.12, -0.41, -0.5, -0.34, 0.69, 1.03, 1.28, 1.64, 2.56, 3.25, 3.84, 4.43, 4.98, 5.36]}, {"id": "S07", "name": "北离赤道中太平洋节点", "lonE": 200.0, "lat": 10.0, "band": "n", "shape": "tri_up", "weights": {"Niño1+2": 0.0, "Niño3": 0.15, "Niño3.4": 0.7, "Niño4": 0.15}, "anom": 2.17, "trend3m": 0.51, "phase": "El Niño", "alert": "严重", "marker": {"color": "#bb3546", "ring": "#991b1b", "radius": 11.2}, "series": [-0.38, -0.43, -0.22, 0.06, -0.1, -0.04, 0.04, -0.02, -0.19, -0.29, -0.31, -0.45, -0.4, -0.32, -0.07, 0.08, 0.37, 0.68, 1.07, 1.35, 1.66, 1.87, 2.16, 2.17]}, {"id": "S08", "name": "南离赤道中太平洋节点", "lonE": 200.0, "lat": -10.0, "band": "s", "shape": "tri_down", "weights": {"Niño1+2": 0.0, "Niño3": 0.15, "Niño3.4": 0.7, "Niño4": 0.15}, "anom": 2.17, "trend3m": 0.51, "phase": "El Niño", "alert": "严重", "marker": {"color": "#bb3546", "ring": "#991b1b", "radius": 11.2}, "series": [-0.38, -0.43, -0.22, 0.06, -0.1, -0.04, 0.04, -0.02, -0.19, -0.29, -0.31, -0.45, -0.4, -0.32, -0.07, 0.08, 0.37, 0.68, 1.07, 1.35, 1.66, 1.87, 2.16, 2.17]}, {"id": "S09", "name": "北离赤道东太平洋节点", "lonE": 240.0, "lat": 10.0, "band": "n", "shape": "tri_up", "weights": {"Niño1+2": 0.2, "Niño3": 0.7, "Niño3.4": 0.1, "Niño4": 0.0}, "anom": 3.18, "trend3m": 0.9, "phase": "El Niño", "alert": "严重", "marker": {"color": "#b2182b", "ring": "#991b1b", "radius": 12.0}, "series": [-0.23, -0.17, 0.13, 0.42, 0.06, -0.07, 0.08, 0.08, -0.11, -0.26, -0.21, -0.39, -0.45, -0.32, 0.11, 0.3, 0.52, 0.88, 1.36, 1.78, 2.28, 2.64, 3.0, 3.18]}, {"id": "S10", "name": "南离赤道东太平洋节点", "lonE": 240.0, "lat": -10.0, "band": "s", "shape": "tri_down", "weights": {"Niño1+2": 0.2, "Niño3": 0.7, "Niño3.4": 0.1, "Niño4": 0.0}, "anom": 3.18, "trend3m": 0.9, "phase": "El Niño", "alert": "严重", "marker": {"color": "#b2182b", "ring": "#991b1b", "radius": 12.0}, "series": [-0.23, -0.17, 0.13, 0.42, 0.06, -0.07, 0.08, 0.08, -0.11, -0.26, -0.21, -0.39, -0.45, -0.32, 0.11, 0.3, 0.52, 0.88, 1.36, 1.78, 2.28, 2.64, 3.0, 3.18]}, {"id": "S11", "name": "北离赤道西太平洋节点", "lonE": 150.0, "lat": 10.0, "band": "n", "shape": "tri_up", "weights": {"Niño1+2": 0.0, "Niño3": 0.0, "Niño3.4": 0.2, "Niño4": 0.8}, "anom": 1.04, "trend3m": 0.29, "phase": "El Niño", "alert": "警戒", "marker": {"color": "#da9aa2", "ring": "#ef4444", "radius": 8.5}, "series": [-0.25, -0.39, -0.32, -0.16, -0.1, 0.0, 0.12, 0.02, -0.07, -0.18, -0.22, -0.33, -0.18, -0.08, 0.09, 0.17, 0.45, 0.58, 0.78, 0.75, 0.75, 0.8, 0.97, 1.04]}, {"id": "S12", "name": "南离赤道西太平洋节点", "lonE": 150.0, "lat": -10.0, "band": "s", "shape": "tri_down", "weights": {"Niño1+2": 0.0, "Niño3": 0.0, "Niño3.4": 0.2, "Niño4": 0.8}, "anom": 1.04, "trend3m": 0.29, "phase": "El Niño", "alert": "警戒", "marker": {"color": "#da9aa2", "ring": "#ef4444", "radius": 8.5}, "series": [-0.25, -0.39, -0.32, -0.16, -0.1, 0.0, 0.12, 0.02, -0.07, -0.18, -0.22, -0.33, -0.18, -0.08, 0.09, 0.17, 0.45, 0.58, 0.78, 0.75, 0.75, 0.8, 0.97, 1.04]}]};</script>
+<script>
+const REFRESH_MS = 60000;
+let remain = REFRESH_MS / 1000, DATA = null;
+
+function fmtLon(lonE) { return lonE <= 180 ? lonE + "°E" : (360 - lonE) + "°W"; }
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+function renderCards(d) {
+  const b = d.basin, g = d.geometry.now, gp = d.geometry.prev_month;
+  const pc = b.phase === "El Niño" ? "phase-elnino" : b.phase === "La Niña" ? "phase-lanina" : "phase-neutral";
+  const dLon = (g.centroid_lonE != null && gp.centroid_lonE != null) ? g.centroid_lonE - gp.centroid_lonE : 0;
+  const arrow = dLon > 0.05 ? "→东移" : dLon < -0.05 ? "←西移" : "·稳定";
+  const ev = b.ongoing_event ? `${b.ongoing_event.type}（${b.ongoing_event.start} 起，峰值 ${b.ongoing_event.peak.toFixed(2)}℃）` : "无";
+  document.getElementById("cards").innerHTML = `
+    <div class="card"><div class="k">数据月份</div><div class="v">${d.latest.year}-${String(d.latest.month).padStart(2,"0")}</div><div class="d">${esc(d.source)}</div></div>
+    <div class="card"><div class="k">ONI（Niño3.4 三月均值）</div><div class="v ${pc}">${b.oni34 >= 0 ? "+" : ""}${b.oni34.toFixed(2)}℃</div><div class="d">位相：${esc(b.phase)}</div></div>
+    <div class="card"><div class="k">进行中事件</div><div class="v" style="font-size:15px">${esc(ev)}</div></div>
+    <div class="card"><div class="k">异常重心经度</div><div class="v">${g.centroid_lonE != null ? fmtLon(g.centroid_lonE) : "—"}</div><div class="d">较上月 ${arrow}（${dLon >= 0 ? "+" : ""}${dLon.toFixed(1)}°）</div></div>
+    <div class="card"><div class="k">南北跨度（|距平|≥0.5℃）</div><div class="v">${g.ns_span_deg.toFixed(0)}°</div><div class="d">上月 ${gp.ns_span_deg.toFixed(0)}°（收缩/扩张监测）</div></div>
+    <div class="card"><div class="k">EP/CP 强度比</div><div class="v">${g.ep_cp_ratio != null ? g.ep_cp_ratio.toFixed(2) : "—"}</div><div class="d">上月 ${gp.ep_cp_ratio != null ? gp.ep_cp_ratio.toFixed(2) : "—"}（再平衡监测）</div></div>
+    <div class="card"><div class="k">主导周期</div><div class="v">${b.dominant_period_years != null ? b.dominant_period_years + " 年" : "—"}</div><div class="d">自相关估计</div></div>`;
+}
+
+function nodeXY(n) {
+  const x = 40 + (n.lonE - 120) / (290 - 120) * 780;
+  const y = 200 - n.lat / 25 * 170;
+  return [x, y];
+}
+function markerPath(n, x, y, r) {
+  if (n.shape === "circle") return `<circle cx="${x}" cy="${y}" r="${r}" fill="${n.marker.color}"/>`;
+  const s = r * 1.25;
+  const pts = n.shape === "tri_up"
+    ? `${x},${y - s} ${x - s * 0.9},${y + s * 0.7} ${x + s * 0.9},${y + s * 0.7}`
+    : `${x},${y + s} ${x - s * 0.9},${y - s * 0.7} ${x + s * 0.9},${y - s * 0.7}`;
+  return `<polygon points="${pts}" fill="${n.marker.color}"/>`;
+}
+
+function renderMap(d) {
+  const svg = document.getElementById("map");
+  let s = `<rect x="0" y="0" width="860" height="400" rx="10" fill="#0a1a2e"/>`;
+  for (let lon = 130; lon <= 280; lon += 30) {
+    const x = 40 + (lon - 120) / 170 * 780;
+    s += `<line x1="${x}" y1="20" x2="${x}" y2="380" stroke="#1c3a5c" stroke-width="1"/>`;
+    s += `<text x="${x}" y="394" fill="#8fa3bd" font-size="11" text-anchor="middle">${fmtLon(lon)}</text>`;
+  }
+  for (const lat of [-20, -10, 0, 10, 20]) {
+    const y = 200 - lat / 25 * 170;
+    s += `<line x1="30" y1="${y}" x2="830" y2="${y}" stroke="${lat === 0 ? "#3d6a99" : "#1c3a5c"}" stroke-width="${lat === 0 ? 1.6 : 1}" ${lat === 0 ? "" : 'stroke-dasharray="4 4"'}/>`;
+    s += `<text x="836" y="${y + 4}" fill="#8fa3bd" font-size="11">${lat === 0 ? "赤道" : (lat > 0 ? lat + "°N" : -lat + "°S")}</text>`;
+  }
+  s += `<rect x="40" y="${200 - 5 / 25 * 170}" width="780" height="${10 / 25 * 170}" fill="#4fc3f7" opacity="0.05"/>`;
+  s += `<text x="44" y="${200 - 5 / 25 * 170 - 4}" fill="#4fc3f7" font-size="10" opacity="0.7">Niño3.4 带（5°S–5°N）</text>`;
+  for (const n of d.nodes) {
+    const [x, y] = nodeXY(n);
+    const pulse = (n.alert === "警戒" || n.alert === "严重") ? ' class="ring-pulse"' : "";
+    s += `<circle cx="${x}" cy="${y}" r="${n.marker.radius + 4}" fill="none" stroke="${n.marker.ring}" stroke-width="2.5"${pulse}/>`;
+    s += `<g class="node" data-id="${n.id}" style="cursor:pointer">${markerPath(n, x, y, n.marker.radius)}</g>`;
+    s += `<g pointer-events="none"><rect x="${x - 15}" y="${y - n.marker.radius - 20}" width="30" height="14" rx="4" fill="#06121f" stroke="${n.marker.ring}" stroke-width="1"/>
+          <text x="${x}" y="${y - n.marker.radius - 9.5}" fill="#cfe8ff" font-size="10" font-weight="700" text-anchor="middle">${n.id}</text></g>`;
+  }
+  svg.innerHTML = s;
+  svg.querySelectorAll(".node").forEach(g => {
+    g.addEventListener("mousemove", ev => showTip(ev, d.nodes.find(n => n.id === g.dataset.id)));
+    g.addEventListener("mouseleave", hideTip);
+  });
+}
+
+function showTip(ev, n) {
+  const t = document.getElementById("tooltip");
+  const w = Object.entries(n.weights).map(([k, v]) => `${k} ${v.toFixed(2)}`).join("，");
+  t.innerHTML = `<b>${n.id} ${esc(n.name)}</b><br>位置：${fmtLon(n.lonE)}, ${n.lat === 0 ? "赤道" : Math.abs(n.lat) + "°" + (n.lat > 0 ? "N" : "S")}<br>
+    距平：<b>${n.anom >= 0 ? "+" : ""}${n.anom.toFixed(2)}℃</b>　3月趋势：${n.trend3m >= 0 ? "+" : ""}${n.trend3m.toFixed(2)}℃<br>
+    位相：${esc(n.phase)}　警戒：<span class="lv-${n.alert}">${n.alert}</span><br>EOF1 型权重：${w}`;
+  t.style.display = "block";
+  t.style.left = Math.min(ev.clientX + 14, window.innerWidth - 270) + "px";
+  t.style.top = (ev.clientY + 14) + "px";
+}
+function hideTip() { document.getElementById("tooltip").style.display = "none"; }
+
+function renderTable(d) {
+  const tb = document.querySelector("#ntable tbody");
+  tb.innerHTML = d.nodes.map(n => `<tr>
+    <td><span class="badge">${n.id}</span><span class="swatch" style="background:${n.marker.color};border-color:${n.marker.ring}"></span>${n.shape === "circle" ? "●" : n.shape === "tri_up" ? "▲" : "▼"}</td>
+    <td>${esc(n.name)}</td><td>${fmtLon(n.lonE)}, ${n.lat === 0 ? "0°" : Math.abs(n.lat) + "°" + (n.lat > 0 ? "N" : "S")}</td>
+    <td style="color:${n.anom >= 0 ? "#ff8a65" : "#4fc3f7"};font-weight:700">${n.anom >= 0 ? "+" : ""}${n.anom.toFixed(2)}</td>
+    <td>${n.trend3m >= 0 ? "+" : ""}${n.trend3m.toFixed(2)}</td>
+    <td>${esc(n.phase)}</td><td class="lv-${n.alert}">${n.alert}</td></tr>`).join("");
+}
+
+function renderSparks(d) {
+  const all = d.nodes.flatMap(n => n.series);
+  const lo = Math.min(...all, -1), hi = Math.max(...all, 1);
+  const W = 176, H = 46;
+  document.getElementById("sparks").innerHTML = d.nodes.map(n => {
+    const pts = n.series.map((v, i) => {
+      const x = 4 + i / (n.series.length - 1) * (W - 8);
+      const y = H - 4 - (v - lo) / (hi - lo) * (H - 8);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(" ");
+    const y0 = (H - 4 - (0 - lo) / (hi - lo) * (H - 8)).toFixed(1);
+    const last = n.series[n.series.length - 1];
+    return `<div class="spark"><div class="t"><span><span class="badge">${n.id}</span> ${esc(n.name)}</span>
+      <span style="color:${last >= 0 ? "#ff8a65" : "#4fc3f7"}">${last >= 0 ? "+" : ""}${last.toFixed(2)}</span></div>
+      <svg viewBox="0 0 ${W} ${H}" width="100%"><line x1="0" y1="${y0}" x2="${W}" y2="${y0}" stroke="#24405f" stroke-dasharray="3 3"/>
+      <polyline points="${pts}" fill="none" stroke="${n.marker.ring === "#94a3b8" ? "#7fb3d5" : n.marker.ring}" stroke-width="1.8"/></svg></div>`;
+  }).join("");
+}
+
+function render(d) {
+  DATA = d;
+  document.getElementById("meta").textContent =
+    `生成于 ${d.generated_at.replace("T", " ").slice(0, 19)} UTC　|　数据源：${d.source}　|　骨架节点 ${d.nodes.length} 个，逐点标记`;
+  renderCards(d); renderMap(d); renderTable(d); renderSparks(d);
+}
+
+async function load() {
+  remain = REFRESH_MS / 1000;
+  const b = document.getElementById("banner");
+  try {
+    const r = await fetch("skeleton.json", { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    render(await r.json());
+    b.style.display = "none";
+  } catch (e) {
+    if (window.EMBEDDED_SKELETON) {
+      render(window.EMBEDDED_SKELETON);
+      b.className = "info";
+      b.style.display = "block";
+      b.textContent = "离线嵌入数据模式（网页直接打开）：数据生成于 " +
+        window.EMBEDDED_SKELETON.generated_at.replace("T", " ").slice(0, 16) +
+        " UTC。如需持续实时刷新：在 enso-monitor 目录运行 python -m http.server 后访问 dashboard.html，或重新运行 make_standalone.py / monitor_loop.py 更新本页嵌入数据。";
+    } else {
+      b.className = "";
+      b.style.display = "block";
+      b.textContent = "无法读取 skeleton.json（" + e.message + "）。请在 enso-monitor 目录启动本地服务后打开本页：python -m http.server；并保持 monitor_loop.py 运行以持续更新数据。";
+    }
+  }
+}
+setInterval(() => {
+  remain -= 1;
+  if (remain <= 0) load();
+  document.getElementById("countdown").textContent = DATA ? `${remain}s 后自动刷新` : "";
+}, 1000);
+document.getElementById("refresh").onclick = load;
+load();
+</script>
+</body>
+</html>
